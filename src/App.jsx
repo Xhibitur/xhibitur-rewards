@@ -2383,6 +2383,141 @@ function AccountPage() {
   );
 }
 
+// Outreach preview. /#/demo/<slug> renders a working loyalty page with the
+// business's own name, taken straight from the slug - no record needed, so a
+// link can be sent to any business before they have an account.
+// Views are logged as business_slug "demo:<slug>" with reward "__scan__", which
+// keeps them out of every client's analytics while still showing who looked.
+function DemoPage() {
+  const { nav } = useNav();
+  const w=useW(); const mob=w<640;
+  const px = mob?16:24;
+
+  const slug = window.location.hash.replace(/^#\/?demo\/?/,"").split("?")[0] || "";
+  const bizName = slug
+    ? slug.replace(/-/g," ").replace(/\b\w/g,c=>c.toUpperCase())
+    : "Your Business";
+  const initials = bizName.split(" ").filter(Boolean).map(x=>x[0]).join("").slice(0,2).toUpperCase();
+
+  const GOAL = 10;
+  const [stamps,setStamps] = useState(3);
+  const [pop,setPop] = useState(-1);
+  const done = stamps >= GOAL;
+
+  // Log the view once, so the prospect list shows who opened their page.
+  useEffect(()=>{
+    if (!slug) return;
+    try {
+      fetch("/.netlify/functions/record-redemption", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ slug:"demo:"+slug, reward:"__scan__" })
+      }).catch(()=>{});
+    } catch {}
+    document.title = bizName + " — Xhibitur Rewards";
+  },[slug]);
+
+  const addStamp = () => {
+    if (done) return;
+    setStamps(s=>{ const n=Math.min(GOAL,s+1); setPop(n-1); setTimeout(()=>setPop(-1),450); return n; });
+  };
+
+  return (
+    <div style={{ background:`linear-gradient(135deg, ${C.bg} 0%, ${C.bg2} 100%)`, minHeight:"100vh", padding:`${px}px`, paddingBottom:px+40, overflowX:"hidden" }}>
+      <div style={{ maxWidth:440, margin:"0 auto" }}>
+
+        {/* Says plainly what this is, so nobody thinks their account is live. */}
+        <div style={{ display:"flex",alignItems:"center",gap:9,background:C.viDim,border:`1px solid ${C.vi}44`,
+                      borderRadius:11,padding:"11px 13px",marginBottom:24 }}>
+          <span style={{ color:C.vi,flexShrink:0,display:"flex" }}><Ico name="gift" size={17}/></span>
+          <span style={{ fontSize:12.5,color:C.t2,lineHeight:1.5 }}>
+            A preview built for <b style={{color:C.t1}}>{bizName}</b>. Tap through it the way a customer would.
+          </span>
+        </div>
+
+        <div style={{ textAlign:"center", marginBottom:28 }}>
+          <div style={{ width:76,height:76,borderRadius:18,background:C.vi,display:"inline-flex",alignItems:"center",
+                        justifyContent:"center",fontSize:30,fontWeight:900,color:"#000",
+                        boxShadow:`0 16px 40px ${C.vi}40`,marginBottom:16 }}>{initials}</div>
+          <h1 style={{ fontSize:"clamp(22px,5vw,28px)",fontWeight:900,color:C.t1,marginBottom:8,letterSpacing:"-0.02em" }}>
+            {done ? "Reward unlocked" : "You're checking in"}
+          </h1>
+          <div style={{ fontSize:18,fontWeight:800,color:C.vi }}>{bizName}</div>
+        </div>
+
+        <div style={{ background:C.bg2,border:`1px solid ${C.b2}`,borderRadius:18,padding:mob?20:24,marginBottom:14 }}>
+          <div style={{ display:"flex",alignItems:"baseline",justifyContent:"space-between",marginBottom:16 }}>
+            <span style={{ fontSize:12,fontWeight:700,color:C.t4,textTransform:"uppercase",letterSpacing:".08em" }}>Your card</span>
+            <span style={{ fontSize:13,fontWeight:800,color:C.vi }}>{stamps} of {GOAL}</span>
+          </div>
+
+          <div style={{ display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:18 }}>
+            {Array.from({length:GOAL}).map((_,i)=>{
+              const on = i < stamps;
+              return (
+                <div key={i} style={{ aspectRatio:"1",borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",
+                        background:on?C.vi:"transparent", border:on?"none":`2px solid ${C.b3}`,
+                        transform:pop===i?"scale(1.18)":"scale(1)", transition:"transform .25s cubic-bezier(.3,1.5,.5,1), background .2s" }}>
+                  {on && <span style={{ color:"#000",fontWeight:900,fontSize:13 }}>&#10003;</span>}
+                </div>
+              );
+            })}
+          </div>
+
+          {done ? (
+            <div style={{ textAlign:"center" }}>
+              <div style={{ fontSize:15,fontWeight:800,color:C.t1,marginBottom:4 }}>Free item earned</div>
+              <div style={{ fontSize:12.5,color:C.t3,marginBottom:14 }}>Your customer shows this screen at the counter.</div>
+              <button onClick={()=>setStamps(3)} style={{ fontSize:13,fontWeight:700,padding:"11px 20px",background:"transparent",
+                        color:C.t3,border:`1px solid ${C.b3}`,borderRadius:10,cursor:"pointer" }}>Run it again</button>
+            </div>
+          ) : (
+            <>
+              <button onClick={addStamp} style={{ ...btnP(),width:"100%",fontSize:15,fontWeight:700,padding:"15px",
+                        boxShadow:`0 8px 24px ${C.vi}30` }}>Check in &amp; earn stamp</button>
+              <div style={{ fontSize:11.5,color:C.t4,textAlign:"center",marginTop:11 }}>
+                No app. Customers scan the sticker on your counter.
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* The part that is actually the product. */}
+        <div style={{ background:C.bg2,border:`1px solid ${C.b2}`,borderRadius:18,padding:mob?18:22,marginBottom:14 }}>
+          <div style={{ fontSize:12,fontWeight:700,color:C.t4,textTransform:"uppercase",letterSpacing:".08em",marginBottom:12 }}>
+            And the part you don't see
+          </div>
+          <div style={{ fontSize:14.5,color:C.t2,lineHeight:1.65,marginBottom:16 }}>
+            When one of your regulars hasn't been in for a month, {bizName} sends them an
+            email automatically. You see who's slipping away and how many came back.
+          </div>
+          <div style={{ background:C.bg3,border:`1px solid ${C.b2}`,borderRadius:12,padding:"14px 15px" }}>
+            <div style={{ fontSize:10.5,color:C.t4,textTransform:"uppercase",letterSpacing:".08em",marginBottom:7 }}>From {bizName}</div>
+            <div style={{ fontSize:13.5,color:C.t1,fontWeight:700,marginBottom:5 }}>We haven't seen you in a while</div>
+            <div style={{ fontSize:12.5,color:C.t3,lineHeight:1.55 }}>
+              Here's 15% off your next visit — hope to see you soon.
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display:"flex",flexDirection:"column",gap:10 }}>
+          <button onClick={()=>nav("signup")} style={{ ...btnP(),width:"100%",fontSize:15,fontWeight:700,padding:"15px" }}>
+            Set this up for {bizName}
+          </button>
+          <div style={{ fontSize:12,color:C.t4,textAlign:"center",lineHeight:1.6 }}>
+            Free for 14 days, then $49.99/month. Takes about ten minutes.
+          </div>
+        </div>
+
+        <div style={{ textAlign:"center",marginTop:30,paddingTop:20,borderTop:`1px solid ${C.b1}` }}>
+          <span style={{ fontSize:11.5,color:C.t4 }}>Preview by </span>
+          <span onClick={()=>nav("home")} style={{ fontSize:11.5,color:C.vi,cursor:"pointer",fontWeight:600 }}>Xhibitur Rewards</span>
+        </div>
+
+      </div>
+    </div>
+  );
+}
+
 function CheckInPage() {
   const { nav } = useNav();
   const w=useW(); const mob=w<640; const tab=w<1024;
@@ -3537,6 +3672,7 @@ function AppCore() {
   );
 
   if (page.startsWith("checkin")) return <CheckInPage/>;
+  if (page.toLowerCase().startsWith("demo/")) return <DemoPage/>;
   if (window.location.hash.includes("access_token")&&window.location.hash.includes("type=recovery")) return <ResetPassword/>;
 
   if (page.toLowerCase().startsWith("play/")) return <MysteryBoxPage/>;
