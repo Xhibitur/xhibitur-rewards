@@ -1,0 +1,85 @@
+# .github/workflows/keep-awake.yml
+#
+# Supabase free-tier projects pause after 7 days with no requests. A paused
+# project doesn't take the site down - the QR, the Cloudflare redirect and the
+# check-in page all still load - but the check-in WRITE fails and nobody can
+# log in. That breaks at the counter, in front of a customer.
+#
+# This runs daily and touches all three things that have to stay up. Reads
+# only: it writes no rows, so analytics stay clean. Any failure fails the
+# workflow, and GitHub emails you.
+
+name: Keep Supabase awake
+
+on:
+  schedule:
+    # 09:23 UTC = 4:23am ET. Off the hour on purpose - scheduled jobs that ask
+    # for :00 get queued behind everyone else's and can drift by 20+ minutes.
+    - cron: "23 9 * * *"
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Auth service is up
+        run: |
+          code=$(curl -sS -o /tmp/auth.txt -w "%{http_code}" --max-time 30 \
+            "${{ secrets.SUPABASE_URL }}/auth/v1/health")
+          echo "auth health -> $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase Auth returned $code - dashboard login is down"
+            cat /tmp/auth.txt
+            exit 1
+          fi
+
+      - name: Database API is awake
+        run: |
+          # Any request counts as activity and resets the 7-day pause clock.
+          # RLS is on with no policies, so this returns [] - that is expected
+          # and still proves the project is awake and serving.
+          code=$(curl -sS -o /tmp/db.txt -w "%{http_code}" --max-time 30 \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/users?select=id&limit=1")
+          echo "rest api -> $code"
+          if [ "$code" != "200" ] && [ "$code" != "206" ]; then
+            echo "::error::Supabase REST returned $code - check-ins will fail"
+            cat /tmp/db.txt
+            exit 1
+          fi
+
+      - name: Check-in path works end to end
+        run: |
+          # Exercises the real chain a customer hits: Netlify function ->
+          # service key -> Supabase. Catches a broken function or a missing
+          # env var, not just a sleeping database.
+          code=$(curl -sS -o /tmp/fn.txt -w "%{http_code}" --max-time 45 \
+            -X POST "https://rewards.xhibitur.com/.netlify/functions/analytics-data" \
+            -H "Content-Type: application/json" \
+            --data '{"userEmail":"${{ secrets.OWNER_EMAIL }}"}')
+          echo "analytics-data -> $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Netlify -> Supabase path returned $code"
+            cat /tmp/fn.txt
+            exit 1
+          fi
+          if grep -q '"error"' /tmp/fn.txt; then
+            echo "::error::Function returned an error payload"
+            cat /tmp/fn.txt
+            exit 1
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### Supabase is awake"
+            echo ""
+            echo "- Auth: up"
+            echo "- Database API: responding"
+            echo "- Check-in path: working"
+            echo ""
+            echo "Checked $(date -u '+%Y-%m-%d %H:%M UTC')"
+          } >> "$GITHUB_STEP_SUMMARY"
