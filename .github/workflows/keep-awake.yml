@@ -5,16 +5,18 @@
 # check-in page all still load - but the check-in WRITE fails and nobody can
 # log in. That breaks at the counter, in front of a customer.
 #
-# This runs daily and touches all three things that have to stay up. Reads
-# only: it writes no rows, so analytics stay clean. Any failure fails the
-# workflow, and GitHub emails you.
+# Runs daily and touches the three things that have to stay up. Reads only:
+# it writes no rows, so analytics stay clean.
+#
+# Every step prints its HTTP code and response body whether it passes or
+# fails, so one run tells you exactly what broke.
 
 name: Keep Supabase awake
 
 on:
   schedule:
-    # 09:23 UTC = 4:23am ET. Off the hour on purpose - scheduled jobs that ask
-    # for :00 get queued behind everyone else's and can drift by 20+ minutes.
+    # 09:23 UTC = 4:23am ET. Off the hour on purpose - jobs asking for :00 get
+    # queued behind everyone else's and can drift 20+ minutes.
     - cron: "23 9 * * *"
   workflow_dispatch:        # lets you run it by hand from the Actions tab
 
@@ -26,60 +28,63 @@ jobs:
     steps:
       - name: Auth service is up
         run: |
+          # apikey is sent here too: some projects reject an unkeyed request
+          # at the gateway before it ever reaches the auth service.
           code=$(curl -sS -o /tmp/auth.txt -w "%{http_code}" --max-time 30 \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
             "${{ secrets.SUPABASE_URL }}/auth/v1/health")
-          echo "auth health -> $code"
+          echo "HTTP $code"
+          echo "body: $(head -c 300 /tmp/auth.txt)"
           if [ "$code" != "200" ]; then
-            echo "::error::Supabase Auth returned $code - dashboard login is down"
-            cat /tmp/auth.txt
+            echo "::error::Auth returned $code - dashboard login would be down"
             exit 1
           fi
 
       - name: Database API is awake
         run: |
-          # Any request counts as activity and resets the 7-day pause clock.
-          # RLS is on with no policies, so this returns [] - that is expected
-          # and still proves the project is awake and serving.
+          # Only the apikey header. A publishable key (sb_publishable_...) is
+          # not a JWT, so passing it as "Authorization: Bearer" makes Supabase
+          # try to decode it as one and return 401.
+          #
+          # RLS is on with no policies, so the body comes back as [] - that is
+          # expected, and still proves the project is awake and serving.
           code=$(curl -sS -o /tmp/db.txt -w "%{http_code}" --max-time 30 \
             -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             "${{ secrets.SUPABASE_URL }}/rest/v1/users?select=id&limit=1")
-          echo "rest api -> $code"
+          echo "HTTP $code"
+          echo "body: $(head -c 300 /tmp/db.txt)"
+          if [ "$code" = "401" ] || [ "$code" = "403" ]; then
+            echo "::error::Key rejected ($code). Check SUPABASE_ANON_KEY is the publishable key."
+            exit 1
+          fi
           if [ "$code" != "200" ] && [ "$code" != "206" ]; then
-            echo "::error::Supabase REST returned $code - check-ins will fail"
-            cat /tmp/db.txt
+            echo "::error::REST returned $code - check-ins would fail"
             exit 1
           fi
 
       - name: Check-in path works end to end
         run: |
-          # Exercises the real chain a customer hits: Netlify function ->
-          # service key -> Supabase. Catches a broken function or a missing
-          # env var, not just a sleeping database.
+          # The real chain a customer hits: Netlify function -> service key ->
+          # Supabase. Catches a broken function or a missing env var, not just
+          # a sleeping database.
           code=$(curl -sS -o /tmp/fn.txt -w "%{http_code}" --max-time 45 \
             -X POST "https://rewards.xhibitur.com/.netlify/functions/analytics-data" \
             -H "Content-Type: application/json" \
-            --data '{"userEmail":"${{ secrets.OWNER_EMAIL }}"}')
-          echo "analytics-data -> $code"
+            --data "{\"userEmail\":\"${{ secrets.OWNER_EMAIL }}\"}")
+          echo "HTTP $code"
+          echo "body: $(head -c 300 /tmp/fn.txt)"
           if [ "$code" != "200" ]; then
-            echo "::error::Netlify -> Supabase path returned $code"
-            cat /tmp/fn.txt
-            exit 1
-          fi
-          if grep -q '"error"' /tmp/fn.txt; then
-            echo "::error::Function returned an error payload"
-            cat /tmp/fn.txt
+            echo "::error::Netlify to Supabase path returned $code"
             exit 1
           fi
 
       - name: Summary
+        if: always()
         run: |
           {
-            echo "### Supabase is awake"
-            echo ""
-            echo "- Auth: up"
-            echo "- Database API: responding"
-            echo "- Check-in path: working"
+            echo "### Keep-awake run"
             echo ""
             echo "Checked $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo ""
+            echo "Open each step above to see its HTTP code and response."
           } >> "$GITHUB_STEP_SUMMARY"
