@@ -2388,6 +2388,16 @@ function AccountPage() {
 // link can be sent to any business before they have an account.
 // Views are logged as business_slug "demo:<slug>" with reward "__scan__", which
 // keeps them out of every client's analytics while still showing who looked.
+// The same five rules the homepage demonstrates, so a prospect who scanned
+// a card and then visits the site sees one consistent product.
+const DEMO_RULES = [
+  { trigger:"It's 11am \u2013 2pm",      action:"\u2192 Shows the lunch specials menu", biz:"Restaurant",  color:"#06b6d4" },
+  { trigger:"It's raining outside",   action:"\u2192 Promotes hot drinks and soups", biz:"Cafe",        color:"#3b82f6" },
+  { trigger:"It's Friday night",      action:"\u2192 Shows the weekend event page",  biz:"Bar / Lounge", color:"#8b5cf6" },
+  { trigger:"First-time scan ever",   action:"\u2192 Unlocks a welcome discount",    biz:"Boutique",    color:"#10b981" },
+  { trigger:"It's 6am \u2013 9am",       action:"\u2192 Shows the morning schedule",    biz:"Gym",         color:"#f59e0b" },
+];
+
 function DemoPage() {
   const { nav } = useNav();
   const w=useW(); const mob=w<640;
@@ -2401,6 +2411,10 @@ function DemoPage() {
 
   const GOAL = 10;
   const [stamps,setStamps] = useState(3);
+  // Average ticket drives the recovered-revenue figure. $24 is a neutral
+  // starting point; the prospect drags it to their own number.
+  const [ticket,setTicket] = useState(24);
+  const [rule,setRule] = useState(0);
   const [pop,setPop] = useState(-1);
   const done = stamps >= GOAL;
 
@@ -2415,6 +2429,11 @@ function DemoPage() {
     } catch {}
     document.title = bizName + " — Xhibitur Rewards";
   },[slug]);
+
+  useEffect(()=>{
+    const t = setInterval(()=>setRule(r=>(r+1)%DEMO_RULES.length), 2800);
+    return ()=>clearInterval(t);
+  },[]);
 
   const addStamp = () => {
     if (done) return;
@@ -2499,12 +2518,79 @@ function DemoPage() {
           </div>
         </div>
 
+        {/* What the win-back is worth, in their own numbers. Illustrative:
+            12 returns a month is a mid-range figure for a shop this size,
+            and the page says so rather than implying it is measured. */}
+        <div style={{ background:C.bg2,border:`1px solid ${C.vi}33`,borderRadius:18,padding:mob?18:22,marginBottom:14 }}>
+          <div style={{ fontSize:12,fontWeight:700,color:C.t4,textTransform:"uppercase",letterSpacing:".08em",marginBottom:14 }}>
+            What that's worth
+          </div>
+
+          <div style={{ display:"flex",alignItems:"baseline",gap:8,marginBottom:4 }}>
+            <span style={{ fontSize:mob?34:40,fontWeight:900,color:C.vi,letterSpacing:"-.035em",lineHeight:1 }}>
+              ${(ticket*12).toLocaleString()}
+            </span>
+            <span style={{ fontSize:13,color:C.t3,fontWeight:600 }}>back per month</span>
+          </div>
+          <div style={{ fontSize:12.5,color:C.t4,marginBottom:18 }}>
+            if 12 customers return at ${ticket} each
+          </div>
+
+          <label htmlFor="demo-ticket" style={{ display:"block",fontSize:12,color:C.t3,marginBottom:9 }}>
+            Your average ticket: <b style={{color:C.t1}}>${ticket}</b>
+          </label>
+          <input
+            id="demo-ticket" type="range" min="5" max="150" step="1" value={ticket}
+            onChange={e=>setTicket(Number(e.target.value))}
+            style={{ width:"100%",accentColor:C.vi,height:28 }}
+          />
+          <div style={{ display:"flex",justifyContent:"space-between",fontSize:10.5,color:C.t4,marginTop:-2 }}>
+            <span>$5</span><span>$150</span>
+          </div>
+          <div style={{ fontSize:11,color:C.t4,marginTop:12,lineHeight:1.5 }}>
+            An estimate, not a promise. Once you're live, this page shows the real
+            figure — who came back, and what they spent.
+          </div>
+        </div>
+
+        {/* One sticker, a different page depending on who scans and when. */}
+        <div style={{ background:C.bg2,border:`1px solid ${C.b2}`,borderRadius:18,padding:mob?18:22,marginBottom:14 }}>
+          <div style={{ fontSize:12,fontWeight:700,color:C.t4,textTransform:"uppercase",letterSpacing:".08em",marginBottom:7 }}>
+            One sticker, many answers
+          </div>
+          <div style={{ fontSize:14.5,color:C.t2,lineHeight:1.6,marginBottom:16 }}>
+            The same QR shows a different page depending on the time, the weather
+            or whether it's someone's first visit. You change it without reprinting anything.
+          </div>
+
+          <div style={{ background:C.bg3,border:`1px solid ${DEMO_RULES[rule].color}44`,borderRadius:13,
+                        padding:"15px 16px",transition:"border-color .4s" }}>
+            <div style={{ display:"flex",alignItems:"center",gap:9,marginBottom:9 }}>
+              <span style={{ width:7,height:7,borderRadius:7,background:DEMO_RULES[rule].color,flexShrink:0 }}/>
+              <span style={{ fontSize:10,fontWeight:800,letterSpacing:".07em",textTransform:"uppercase",
+                             color:DEMO_RULES[rule].color }}>{DEMO_RULES[rule].biz}</span>
+            </div>
+            <div style={{ fontSize:14,fontWeight:700,color:C.t1,marginBottom:5 }}>{DEMO_RULES[rule].trigger}</div>
+            <div style={{ fontSize:13.5,color:C.t3 }}>{DEMO_RULES[rule].action}</div>
+          </div>
+
+          <div style={{ display:"flex",gap:5,justifyContent:"center",marginTop:13 }}>
+            {DEMO_RULES.map((r,i)=>(
+              <span key={i} style={{ width:i===rule?16:5,height:5,borderRadius:5,
+                        background:i===rule?r.color:C.b3,transition:"all .35s" }}/>
+            ))}
+          </div>
+          <div style={{ fontSize:11,color:C.t4,textAlign:"center",marginTop:11 }}>
+            10 rule types. Route by time, weather, location, device or loyalty.
+          </div>
+        </div>
+
         <div style={{ display:"flex",flexDirection:"column",gap:10 }}>
           <button onClick={()=>nav("signup")} style={{ ...btnP(),width:"100%",fontSize:15,fontWeight:700,padding:"15px" }}>
             Set this up for {bizName}
           </button>
           <div style={{ fontSize:12,color:C.t4,textAlign:"center",lineHeight:1.6 }}>
-            Free for 14 days, then $49.99/month. Takes about ten minutes.
+            Free for 14 days, then $49.99/month. Takes about five minutes.
           </div>
         </div>
 
