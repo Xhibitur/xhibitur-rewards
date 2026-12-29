@@ -22,6 +22,7 @@ import React, { useState, useEffect, useRef, createContext, useContext } from "r
     @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
     @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
     @keyframes sheetUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
+    @keyframes xbPulse{0%,100%{opacity:1}50%{opacity:.35}}
   `;
   document.head.appendChild(s);
 })();
@@ -297,7 +298,7 @@ const NAV = [
   { id:"dashboard",           icon:"home",      label:"Home",      match:["dashboard"] },
   { id:"dashboard/analytics", icon:"customers", label:"Customers", match:["dashboard/analytics","dashboard/customers"] },
   { id:"dashboard/rewards",   icon:"rewards",   label:"Rewards",   match:["dashboard/rewards","dashboard/qr"] },
-  { id:"dashboard/broadcast", icon:"campaigns", label:"Campaigns", match:["dashboard/broadcast","dashboard/mystery"] },
+  { id:"dashboard/broadcast", icon:"campaigns", label:"Campaigns", match:["dashboard/broadcast"] },
 ];
 
 // Everything set up once and then forgotten lives behind More.
@@ -334,7 +335,9 @@ function Segments({ items }) {
   );
 }
 const RewardSegs   = () => <Segments items={[{label:"Programs",to:"dashboard/rewards"},{label:"QR codes",to:"dashboard/qr"}]}/>;
-const CampaignSegs = () => <Segments items={[{label:"Broadcast",to:"dashboard/broadcast"},{label:"Mystery Box",to:"dashboard/mystery"}]}/>;
+// Mystery Box is hidden until its backend function is deployed, so Campaigns
+// is a single screen for now and needs no switcher.
+const CampaignSegs = () => null;
 
 function TopNav() {
   const { user } = useAuth(); const { nav } = useNav(); const w=useW(); const mob=w<768;
@@ -435,7 +438,6 @@ function Sidebar() {
     ]},
     { label:"Campaigns", items:[
       { id:"dashboard/broadcast", icon:"campaigns", label:"Broadcast" },
-      { id:"dashboard/mystery",   icon:"gift",      label:"Mystery Box" },
     ]},
     { label:"Settings", items:moreFor(user?.email) },
   ];
@@ -2621,6 +2623,149 @@ function DemoPage() {
   );
 }
 
+// A reward is burned the moment the customer taps, in front of staff. What
+// follows is only a display window: the number ticks, the ring drains, the
+// dot pulses. A screenshot does none of that, which is the whole check -
+// staff are told "if it isn't moving, it's a screenshot".
+function RedeemBlock({ slug, email, reward }) {
+  const [claim,setClaim] = useState(null);     // null until the server answers
+  const [left,setLeft] = useState(0);
+  const [busy,setBusy] = useState(false);
+  const [err,setErr] = useState("");
+
+  const call = async (action, allowNew) => {
+    const r = await fetch("/.netlify/functions/redeem-reward", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ slug, email, reward, action, allowNew }),
+    });
+    if (!r.ok) throw new Error("Could not reach the server");
+    return r.json();
+  };
+
+  useEffect(()=>{
+    let gone = false;
+    call("status").then(d=>{ if(!gone){ setClaim(d); if(d.secondsLeft) setLeft(d.secondsLeft); } })
+                  .catch(()=>{ if(!gone) setClaim({ state:"ready" }); });
+    return ()=>{ gone = true; };
+  },[slug,email]);
+
+  // Count down from the server's own expiry, never the phone's clock.
+  useEffect(()=>{
+    if (!claim || claim.state!=="live") return;
+    const end = Date.now() + (claim.secondsLeft||0)*1000;
+    const t = setInterval(()=>{
+      const rem = Math.max(0, (end-Date.now())/1000);
+      setLeft(rem);
+      if (rem<=0) { clearInterval(t); setClaim(c=>({ ...c, state:"used" })); }
+    }, 100);
+    return ()=>clearInterval(t);
+  },[claim && claim.state, claim && claim.secondsLeft]);
+
+  const go = async () => {
+    setBusy(true); setErr("");
+    try {
+      const d = await call("redeem", true);
+      setClaim(d); setLeft(d.secondsLeft||0);
+    } catch (e) { setErr("Couldn't redeem just now. Check your connection and try again."); }
+    setBusy(false);
+  };
+
+  if (!claim) return (
+    <div style={{ padding:"28px 0",textAlign:"center",fontSize:13,color:C.t4 }}>Checking your reward…</div>
+  );
+
+  // ── already spent ──
+  if (claim.state==="used") return (
+    <div style={{ background:C.bg2,border:`1px solid ${C.b2}`,borderRadius:16,padding:"30px 24px",
+                  textAlign:"center",marginBottom:24 }}>
+      <div style={{ width:60,height:60,borderRadius:"50%",background:C.bg3,border:`1px solid ${C.b3}`,
+                    display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 16px" }}>
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={C.t4} strokeWidth="2"
+             strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </div>
+      <div style={{ fontSize:18,fontWeight:700,color:C.t2,marginBottom:6 }}>Already used</div>
+      <div style={{ fontSize:13,color:C.t4,lineHeight:1.6 }}>
+        This reward was redeemed.<br/>Start collecting again on your next visit.
+      </div>
+    </div>
+  );
+
+  // ── live window ──
+  if (claim.state==="live") {
+    const total = claim.windowSeconds || 60;
+    const R = 78, CIRC = 2*Math.PI*R;
+    const low = left <= 10;
+    const col = low ? "#F97316" : C.vi;
+    return (
+      <div style={{ background:C.bg2,border:`1px solid ${C.b2}`,borderRadius:16,
+                    padding:"26px 24px",textAlign:"center",marginBottom:24 }}>
+        <div style={{ display:"inline-flex",alignItems:"center",gap:7,background:"rgba(52,211,153,.12)",
+                      border:"1px solid rgba(52,211,153,.35)",borderRadius:30,padding:"6px 14px",
+                      fontSize:11.5,fontWeight:700,color:"#34D399",marginBottom:18 }}>
+          <span style={{ width:7,height:7,borderRadius:7,background:"#34D399",
+                         animation:"xbPulse 1s ease-in-out infinite" }}/>
+          Verified live
+        </div>
+
+        <div style={{ position:"relative",width:176,height:176,margin:"0 auto 18px" }}>
+          <svg width="176" height="176" viewBox="0 0 176 176" style={{ transform:"rotate(-90deg)",display:"block" }}>
+            <circle cx="88" cy="88" r={R} fill="none" stroke={C.b2} strokeWidth="8"/>
+            <circle cx="88" cy="88" r={R} fill="none" stroke={col} strokeWidth="8" strokeLinecap="round"
+                    strokeDasharray={CIRC} strokeDashoffset={CIRC*(1-left/total)}/>
+          </svg>
+          <div style={{ position:"absolute",inset:0,display:"flex",flexDirection:"column",
+                        alignItems:"center",justifyContent:"center" }}>
+            <div style={{ fontSize:54,fontWeight:900,letterSpacing:"-.04em",lineHeight:1,
+                          color:low?"#F97316":C.t1,fontVariantNumeric:"tabular-nums" }}>
+              {Math.ceil(left)}
+            </div>
+            <div style={{ fontSize:10.5,letterSpacing:".14em",textTransform:"uppercase",
+                          color:C.t4,marginTop:4 }}>seconds left</div>
+          </div>
+        </div>
+
+        <div style={{ fontSize:20,fontWeight:800,color:C.t1,marginBottom:4 }}>{reward}</div>
+        <div style={{ fontSize:13,color:C.t3,marginBottom:16 }}>Show this screen to staff</div>
+        <div style={{ fontFamily:"monospace",fontSize:17,letterSpacing:".12em",color:C.vi,
+                      background:C.bg3,border:`1px solid ${C.b2}`,borderRadius:10,padding:"10px 0",fontWeight:600 }}>
+          {claim.code}
+        </div>
+      </div>
+    );
+  }
+
+  // ── ready to redeem ──
+  return (
+    <div style={{ marginBottom:24 }}>
+      <div style={{ background:C.vi,borderRadius:16,padding:"22px 24px",marginBottom:14,
+                    boxShadow:`0 12px 32px ${C.vi}35` }}>
+        <div style={{ fontSize:11,color:"#000",opacity:.7,fontWeight:800,textTransform:"uppercase",
+                      letterSpacing:".07em",marginBottom:6 }}>Reward earned</div>
+        <div style={{ fontSize:24,fontWeight:900,color:"#000",letterSpacing:"-.02em" }}>{reward}</div>
+      </div>
+
+      <button onClick={go} disabled={busy}
+        style={{ ...btnP(),width:"100%",fontSize:16,fontWeight:800,padding:"17px",
+                 boxShadow:`0 10px 28px ${C.vi}30` }}>
+        {busy ? "Starting…" : "Redeem now"}
+      </button>
+
+      <div style={{ display:"flex",alignItems:"flex-start",gap:9,background:"rgba(249,115,22,.08)",
+                    border:"1px solid rgba(249,115,22,.28)",borderRadius:12,padding:"12px 13px",marginTop:12,
+                    textAlign:"left" }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F97316" strokeWidth="2"
+             strokeLinecap="round" style={{flexShrink:0,marginTop:1}}>
+          <path d="M12 8v5M12 16.5v.01"/><circle cx="12" cy="12" r="9"/></svg>
+        <div style={{ fontSize:12.5,color:C.t2,lineHeight:1.55 }}>
+          <b style={{color:C.t1}}>Tap this in front of staff.</b> It can only be used once.
+        </div>
+      </div>
+
+      {err && <div style={{ fontSize:12.5,color:C.err,marginTop:10 }}>{err}</div>}
+    </div>
+  );
+}
+
 function CheckInPage() {
   const { nav } = useNav();
   const w=useW(); const mob=w<640; const tab=w<1024;
@@ -2936,14 +3081,8 @@ function CheckInPage() {
                 <div style={{fontSize:14,color:C.t3,fontWeight:600}}>{stamps}/{goal} stamps</div>
                 <div style={{fontSize:12,color:C.t4,marginTop:6}}>{goal-stamps} more to unlock {reward}</div>
               </div>
-              {stamps >= goal && (
-                <>
-                  <div style={{background:C.vi,borderRadius:16,padding:"24px",marginBottom:24,boxShadow:`0 12px 32px ${C.vi}40`}}>
-                    <div style={{fontSize:11,color:"#000",marginBottom:10,fontWeight:700,textTransform:"uppercase",letterSpacing:".06em"}}>Your reward code</div>
-                    <div style={{fontSize:28,fontWeight:900,color:"#000",fontFamily:"monospace",letterSpacing:".12em",marginBottom:12}}>{redeemCode}</div>
-                    <div style={{fontSize:12,color:"#000",opacity:0.8}}>Show at counter to claim</div>
-                  </div>
-                </>
+              {stamps >= goal && email && (
+                <RedeemBlock slug={slug} email={email.trim().toLowerCase()} reward={reward}/>
               )}
             </>
           )}
@@ -3747,7 +3886,7 @@ function MysteryPage() {
   );
 }
 
-const PROTECTED=["dashboard","dashboard/qr","dashboard/rewards","dashboard/analytics","dashboard/account","dashboard/stickers","dashboard/broadcast","dashboard/mystery","dashboard/admin"];
+const PROTECTED=["dashboard","dashboard/qr","dashboard/rewards","dashboard/analytics","dashboard/account","dashboard/stickers","dashboard/broadcast","dashboard/admin"];
 
 function AppCore() {
   const { user,loading } = useAuth(); const { page,nav } = useNav();
@@ -3795,7 +3934,6 @@ function AppCore() {
     "dashboard/account":<AccountPage/>,
     "dashboard/stickers":<StickerOrderPage/>,
     "dashboard/broadcast":<BroadcastPage/>,
-    "dashboard/mystery":<MysteryPage/>,
     "dashboard/admin": user?.email===ADMIN_EMAIL ? <AdminPage/> : <Landing/>,
   };
   return (
